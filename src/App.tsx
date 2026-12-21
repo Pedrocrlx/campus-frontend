@@ -1,4 +1,4 @@
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardDescription, CardHeader, CardTitle } from '@/shared/components/ui/card'
 
 const devices = [
   { id: 'macbook-pro', category: 'Laptop', name: 'Apple MacBook Pro M2', details: '16 GB RAM · 512 GB SSD' },
