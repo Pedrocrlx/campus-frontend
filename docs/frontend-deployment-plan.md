@@ -1,33 +1,47 @@
-# Azure Storage release runbook
+# Manual deployment to Azure Storage
 
 [Migration ticket](https://trello.com/c/yo7o3TTP) · [MVP](https://app.notion.com/p/424f0fdef6b980058f24caa016df90ea)
 
-The frontend is a static Vite build. Catalog remains on Functions and Loan on Container Apps. Production promotion uses the same Git commit as QA, with a separate build because Vite embeds public URLs.
+Run commands from the repository root with Node 24, Terraform 1.7+ and Azure CLI. GitHub Actions only checks the build and Terraform with a mock provider. Automated deployment is deferred.
 
-## Provision once per environment
+## Prepare Azure and local state
 
-Use Terraform 1.6+ and Azure CLI with an authorized provisioning identity. Use a separate working directory or TF_DATA_DIR for each environment. Select the intended subscription, register Microsoft.Storage and prepare an existing resource group and a private Azure state container. Grant the provisioner access to state, resource management and role assignment rights on the target group, and blob data access for website setup. Keep these privileges separate from publishing.
-
-Create a distinct Microsoft Entra application and service principal per environment. Configure GitHub OIDC federation with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange` and subject `repo:Pedrocrlx/campus-frontend:environment:QA` or `repo:Pedrocrlx/campus-frontend:environment:PROD`. Use the enterprise application's **object ID** for Terraform. The publisher receives Storage Blob Data Contributor on the site's `$web` container only. Allow time for role propagation.
-
-From the repository root, replace the examples with the subscription ID from Azure, existing state storage names, target group, globally unique site account and publisher object ID. Use a different state key and site account for PROD.
+Use an existing resource group with Microsoft.Storage registered in its subscription. Your Azure CLI identity needs permission to manage storage accounts and upload blobs. Ask the administrator for the appropriate group access, for example Contributor and Storage Blob Data Contributor. Shared keys are disabled.
 
 ```sh
-export ARM_SUBSCRIPTION_ID='<subscription-id>'
-az account set --subscription "$ARM_SUBSCRIPTION_ID"
-export TF_DATA_DIR="$PWD/terraform/.terraform/qa"
-terraform -chdir=terraform init \
-  -backend-config=resource_group_name=state-rg \
-  -backend-config=storage_account_name=examplestate \
-  -backend-config=container_name=tfstate \
-  -backend-config=key=frontend/qa.tfstate
-terraform -chdir=terraform plan -out=qa.tfplan \
-  -var=resource_group_name=campus-it-qa-rg \
-  -var=storage_account_name=examplecampusqa \
-  -var=deployment_principal_id='<publisher-object-id>'
+az login
+az account set --subscription '<subscription-id>'
+export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+cp -n terraform/terraform.tfvars.example terraform/terraform.tfvars
 ```
 
-Review the plan for the dedicated account, website and role assignment only. After approval, run `terraform -chdir=terraform apply qa.tfplan` and `terraform -chdir=terraform output`. The website is publicly readable. Keep private files out of dist/.
+Choose the subscription ID in Azure Portal → Subscriptions. Edit `terraform/terraform.tfvars` with the existing group name and a globally unique name for the new site account. No GitHub identity is required.
+
+Terraform stores state in `terraform/terraform.tfstate`. Keep it private, back it up and reuse it for subsequent deployments. Use this checkout for one environment. If resources already have remote state, stop and reconcile that state before switching backends. Migrate local state to a shared backend before automating deployments.
+
+## Build and publish
+
+Replace both example URLs with the public HTTPS bases from the backend outputs or gateway. Include any gateway prefix and omit endpoint paths. Vite embeds both values in the public build.
+
+```sh
+export VITE_CATALOG_API_BASE_URL=https://catalog.example
+export VITE_LOAN_API_BASE_URL=https://loan.example
+npm ci
+node scripts/check-config.mjs
+npm test
+npm run build
+terraform -chdir=terraform init
+terraform -chdir=terraform validate
+terraform -chdir=terraform test
+terraform -chdir=terraform plan -out=site.tfplan
+```
+
+Review the plan for the dedicated storage account, static website, assets and index. Keep the build unchanged between plan and apply. Rebuild and replan whenever code or API URLs change.
+
+```sh
+terraform -chdir=terraform apply site.tfplan
+terraform -chdir=terraform output -raw website_url
+```
 
 ## API access
 
@@ -43,28 +57,18 @@ az containerapp ingress cors enable --resource-group '<loan-group>' --name '<loa
 
 Keep these rules in sync with backend infrastructure. Require an explicit matching origin for both APIs. The current SPA has no Auth0 client. When enabling [Auth0](https://trello.com/c/q7VdVW1M), register each environment origin under Allowed Web Origins, its exact SDK redirect URI under Allowed Callback URLs and its exact post-logout URI under Allowed Logout URLs. Test login and logout before retiring previous URLs.
 
-## GitHub Actions
+## Verify and roll back
 
-Before merging, create QA and PROD environments restricted to main. Require independent reviewers for PROD and prevent self-review. Without those GitHub protection rules the workflow can deploy automatically to both environments.
+With the same exported public API URLs and build, run the smoke test against the Terraform website output.
 
-Set these **environment variables** in GitHub Settings → Environments for each target.
+```sh
+WEBSITE_URL="$(terraform -chdir=terraform output -raw website_url)" node scripts/smoke.mjs
+```
 
-| Variable | Source |
-| --- | --- |
-| AZURE_CLIENT_ID | Application (client) ID for the federated publisher |
-| AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID | Directory and subscription IDs in Azure |
-| STORAGE_ACCOUNT_NAME, WEBSITE_URL | Terraform outputs storage_account_name and website_url |
-| VITE_CATALOG_API_BASE_URL, VITE_LOAN_API_BASE_URL | Public HTTPS API bases from the backend outputs or gateway, including any prefix and excluding endpoint paths, credentials, query and fragment |
+Open the root, then /catalog/deep-link directly and reload. Storage returns index.html with HTTP 404 for unknown paths. Verify that scripts and styles return 200 and that devices and counts match the API responses. Use the root for probes.
 
-PR checks run npm tests, production build and Terraform validation. Pushes to main publish QA after checks. Approve PROD only after QA smoke tests and a browser check. Resolve pending approvals promptly because the workflow serializes main releases.
-
-## Verification and rollback
-
-- The smoke step compares the deployed root and hashed assets with dist/, repeats a nested navigation, and requests both APIs with the site origin using the application's response parsers. Repeat locally with the matching build and public variables using `node scripts/smoke.mjs` on Node 24.
-- Open the root, then /catalog/deep-link directly and reload. Storage returns index.html with HTTP 404 for missing paths. Verify that scripts and styles return 200 and that devices and counts match the API responses. There is no native rewrite to 200. Use the root for probes.
-- Record the run URL, SHA, site URL, approval, browser results and API statuses per environment. On failure stop promotion. Revert the change through a reviewed PR and restore previous environment settings when applicable. Retain prior hashed assets for existing tabs.
-- After successful Azure validation and cutover, remove Dockerfile, NGINX configuration and .dockerignore here. Retire only the frontend Container App in campus-infrastructure via a separately reviewed plan. Preserve shared resources and the Loan app.
+Record the commit, site URL and browser results. Terraform can remove stale assets when publishing a new build. To roll back, rebuild the previous revision with its public URLs, review a fresh plan using the same state and apply it. Retain the old frontend hosting until the Azure site has been verified.
 
 ## Evidence for ticket 53
 
-Local checks passed for npm ci, tests, production build, actionlint, Terraform formatting, initialization without a backend and validation. Chromium rendered a simulated device and availability count on the root (200), direct nested navigation (404) and reload (404) with mocked APIs. No live Azure plan, publish, CORS or browser evidence yet. Provisioning, environment configuration and deployment approval remain outstanding.
+Local Chromium checks rendered a device and availability count on the root (200), direct nested navigation (404) and reload (404) with simulated responses. Live deployment, CORS and browser verification remain pending.

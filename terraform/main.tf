@@ -22,10 +22,41 @@ resource "azurerm_storage_account_static_website" "frontend" {
   error_404_document = "index.html"
 }
 
-resource "azurerm_role_assignment" "publisher" {
-  # Enabling the static website creates the $web container.
-  scope                = "${azurerm_storage_account_static_website.frontend.storage_account_id}/blobServices/default/containers/$web"
-  role_definition_name = "Storage Blob Data Contributor"
-  principal_id         = var.deployment_principal_id
-  principal_type       = "ServicePrincipal"
+locals {
+  dist             = "${path.module}/../dist"
+  web_container_id = "${azurerm_storage_account_static_website.frontend.storage_account_id}/blobServices/default/containers/$web"
+  content_types = {
+    js  = "text/javascript"
+    css = "text/css"
+  }
+}
+
+resource "azurerm_storage_blob" "asset" {
+  for_each = fileset(local.dist, "assets/**")
+
+  name                 = each.value
+  storage_container_id = local.web_container_id
+  type                 = "Block"
+  source               = "${local.dist}/${each.value}"
+  content_md5          = filemd5("${local.dist}/${each.value}")
+  content_type         = lookup(local.content_types, regex("[^.]+$", each.value), "application/octet-stream")
+}
+
+resource "azurerm_storage_blob" "index" {
+  name                 = "index.html"
+  storage_container_id = local.web_container_id
+  type                 = "Block"
+  source               = "${local.dist}/index.html"
+  content_md5          = filemd5("${local.dist}/index.html")
+  content_type         = "text/html; charset=utf-8"
+  cache_control        = "no-cache"
+
+  depends_on = [azurerm_storage_blob.asset]
+
+  lifecycle {
+    precondition {
+      condition     = length(azurerm_storage_blob.asset) > 0
+      error_message = "Build the frontend with npm run build before planning a deployment."
+    }
+  }
 }

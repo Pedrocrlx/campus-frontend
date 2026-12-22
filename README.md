@@ -30,8 +30,8 @@ Run `npm run build` to type-check and build the app. Run `npm test` to verify th
 
 ## Azure Storage hosting
 
-[Provision and release the static website](docs/frontend-deployment-plan.md) separately for QA and PROD. The main branch builds with both public API URLs from each GitHub environment. Each deployment publishes assets before replacing `index.html`. Changes to either URL require another build.
+Follow the [manual deployment guide](docs/frontend-deployment-plan.md). Sign in with Azure CLI, fill in [terraform.tfvars.example](terraform/terraform.tfvars.example) as `terraform/terraform.tfvars`, and build with the two public API URLs above. Terraform publishes the build to Azure Storage and keeps state locally. GitHub Actions only runs checks.
 
-Follow the [GitHub environment variable table](docs/frontend-deployment-plan.md#github-actions) for each target. Get the publisher client ID and tenant ID from Microsoft Entra, the subscription ID from Azure Subscriptions, and the storage account name and website URL from Terraform outputs.
+For manual deployment, get `ARM_SUBSCRIPTION_ID` from `az account show --query id -o tsv` after selecting the target subscription. Use `terraform -chdir=terraform output -raw website_url` for the smoke test’s `WEBSITE_URL` after applying the plan.
 
 Use `npm run preview` to inspect a local build. Storage serves the SPA on unknown paths with HTTP 404, unlike Vite preview. Use the root URL for uptime checks. Docker and NGINX remain available for rollback until the Azure cutover is verified.

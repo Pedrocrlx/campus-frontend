@@ -12,8 +12,3 @@ variable "storage_account_name" {
     error_message = "Use 3 to 24 lowercase letters and digits."
   }
 }
-
-variable "deployment_principal_id" {
-  description = "Object ID of the service principal used by GitHub Actions for this environment."
-  type        = string
-}

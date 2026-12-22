@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars and replace both values for the target environment.
+# Configure ARM_SUBSCRIPTION_ID separately.
+
+# Name of the existing Azure resource group that will host the frontend.
+resource_group_name = "campus-it-qa-rg"
+
+# Choose a globally unique name for the new site account (3-24 lowercase letters and digits).
+storage_account_name = "examplecampusqa"
