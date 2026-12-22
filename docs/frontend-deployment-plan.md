@@ -6,7 +6,7 @@ Run commands from the repository root with Node 24, Terraform 1.7+ and Azure CLI
 
 ## Prepare Azure and local state
 
-Use an existing resource group with Microsoft.Storage registered in its subscription. Your Azure CLI identity needs permission to manage storage accounts and upload blobs. Ask the administrator for the appropriate group access, for example Contributor and Storage Blob Data Contributor. Shared keys are disabled.
+Terraform creates a dedicated resource group and storage account in the same region. Ensure Microsoft.Storage is registered in the subscription. Your Azure CLI identity needs permission to create resource groups in the subscription, manage the storage account and upload blobs using Microsoft Entra ID. Shared keys are disabled.
 
 ```sh
 az login
@@ -15,7 +15,7 @@ export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
 cp -n terraform/terraform.tfvars.example terraform/terraform.tfvars
 ```
 
-Choose the subscription ID in Azure Portal → Subscriptions. Edit `terraform/terraform.tfvars` with the existing group name and a globally unique name for the new site account. No GitHub identity is required.
+Choose the subscription ID in Azure Portal → Subscriptions. Edit `terraform/terraform.tfvars` with a new frontend group name, an Azure region and a globally unique storage account name. Choose a region from `az account list-locations --query "[].name" -o table`. Avoid shared groups because Terraform manages the entire group lifecycle. No GitHub identity is required.
 
 Terraform stores state in `terraform/terraform.tfstate`. Keep it private, back it up and reuse it for subsequent deployments. Use this checkout for one environment. If resources already have remote state, stop and reconcile that state before switching backends. Migrate local state to a shared backend before automating deployments.
 
@@ -36,7 +36,7 @@ terraform -chdir=terraform test
 terraform -chdir=terraform plan -out=site.tfplan
 ```
 
-Review the plan for the dedicated storage account, static website, assets and index. Keep the build unchanged between plan and apply. Rebuild and replan whenever code or API URLs change.
+Review the plan for the new resource group, dedicated storage account, static website, assets and index. Keep the build unchanged between plan and apply. Rebuild and replan whenever code or API URLs change.
 
 ```sh
 terraform -chdir=terraform apply site.tfplan

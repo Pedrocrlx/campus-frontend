@@ -1,5 +1,10 @@
 variable "resource_group_name" {
-  description = "Existing resource group for this environment."
+  description = "Name of the dedicated resource group to create for the frontend."
+  type        = string
+}
+
+variable "location" {
+  description = "Azure region for the frontend resource group and storage account."
   type        = string
 }
 

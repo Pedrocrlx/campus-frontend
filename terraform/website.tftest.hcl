@@ -1,16 +1,23 @@
-mock_provider "azurerm" {
-  mock_data "azurerm_resource_group" {
-    defaults = { location = "westeurope" }
-  }
-}
+mock_provider "azurerm" {}
 
 variables {
-  resource_group_name  = "campus-it-qa-rg"
+  resource_group_name  = "campus-it-frontend-qa-rg"
+  location             = "westeurope"
   storage_account_name = "examplecampusqa"
 }
 
 run "manual_deployment" {
   command = plan
+
+  assert {
+    condition = (
+      azurerm_resource_group.frontend.name == var.resource_group_name &&
+      azurerm_resource_group.frontend.location == var.location &&
+      azurerm_storage_account.frontend.resource_group_name == azurerm_resource_group.frontend.name &&
+      azurerm_storage_account.frontend.location == azurerm_resource_group.frontend.location
+    )
+    error_message = "The plan must create the frontend group and place storage in the same group and region."
+  }
 
   assert {
     condition = (
