@@ -1,10 +1,34 @@
-# Manual deployment to Azure Storage
+# Azure Storage deployment plan
 
 [Migration ticket](https://trello.com/c/yo7o3TTP) · [MVP](https://app.notion.com/p/424f0fdef6b980058f24caa016df90ea)
 
-Run commands from the repository root with Node 24, Terraform 1.7+ and Azure CLI. GitHub Actions only checks the build and Terraform with a mock provider. Automated deployment is deferred.
+## Target release flow
 
-## Prepare Azure and local state
+| Trigger | Action | Result |
+| --- | --- | --- |
+| Developer runs `npm run deploy:qa` on a feature branch | Build and publish the working tree using the developer's Azure CLI session | QA updates on demand |
+| Developer verifies QA and opens a pull request | GitHub Actions runs tests, builds the app and checks Terraform with a mock provider | Validation only |
+| Push to `main`, including a merged pull request | Run verification again, then run `npm run deploy:prod` for the same commit | Automatic production release and smoke check |
+
+Test the changes in QA before opening the PR. If a check fails, fix the branch and repeat the QA deployment. QA sign-off is a manual step. Protect `main` with required PR checks to prevent direct pushes from bypassing review.
+
+**Implementation status.** The [workflow](../.github/workflows/frontend.yml) currently runs verification only. Both deployment commands and the production job are planned. Use the [manual QA procedure](#current-manual-qa-deployment) until the commands are available.
+
+## Implementation plan
+
+1. **Separate the environments.** Reuse the Terraform module with distinct resource groups, storage accounts, API URLs and state for QA and production. Preserve the existing QA resources and local state. Provision a private Azure Blob backend outside the frontend resource group for production. If production resources already exist, reconcile their state before the first apply. Never migrate QA state into production.
+2. **Configure production access.** Create the GitHub `production` environment, restrict deployments to `main` and federate its OIDC identity with Azure. Give only the deployment job `id-token: write` and `contents: read`. Configure Terraform and its backend for OIDC and Entra ID. Grant the identity access to production state, infrastructure and website blobs. Account for the module's resource group creation and role assignment permissions during setup. The publisher role follows the calling identity, so keep the QA and production identities separate.
+3. **Configure each build.** Supply the production subscription, tenant and client IDs, backend settings, Terraform inputs (resource group, location and storage account name) and both public API URLs through the production environment. Use the QA settings locally. Reject missing inputs before building. Configure CORS separately for each site's origin.
+4. **Share the deployment steps.** Both npm commands should select the target explicitly, build with its API URLs, initialize the matching backend, validate, save a plan and apply that exact plan without rebuilding. Isolate backend metadata and plan files per environment. Keep local QA inputs out of the production runner. Review the first production plan before enabling automatic releases.
+5. **Extend GitHub Actions.** Run the production job only on pushes to `main` after verification succeeds. Check out the verified commit, set up Node 24 and Terraform, run `npm ci` and invoke `npm run deploy:prod`. Serialize production deployments and let an active apply finish. Fail the job if the published root or assets fail verification. A failed smoke check can occur after publication and requires investigation.
+
+For production rollback, revert the change through a PR and let the next push to `main` redeploy the corrected revision.
+
+## Current manual QA deployment
+
+Run commands from the repository root with Node 24, Terraform 1.7+ and Azure CLI. Use the existing QA checkout and state for repeat deployments.
+
+### Prepare Azure and local state
 
 Terraform creates a dedicated resource group and storage account in the same region. Ensure Microsoft.Storage is registered in the subscription. Your Azure CLI identity needs permission to create resource groups, manage the storage account and assign roles (`Microsoft.Authorization/roleAssignments/write`). Shared keys are disabled.
 
@@ -21,7 +45,7 @@ Choose the subscription ID in Azure Portal → Subscriptions. Edit `terraform/te
 
 Terraform stores state in `terraform/terraform.tfstate`. Keep it private, back it up and reuse it for subsequent deployments. Use this checkout for one environment. If resources already have remote state, stop and reconcile that state before switching backends. Migrate local state to a shared backend before automating deployments.
 
-## Build and publish
+### Build and publish
 
 Replace both example URLs with the public HTTPS bases from the backend outputs or gateway. Include any gateway prefix and omit endpoint paths. Vite embeds both values in the public build.
 
@@ -29,7 +53,6 @@ Replace both example URLs with the public HTTPS bases from the backend outputs o
 export VITE_CATALOG_API_BASE_URL=https://catalog.example
 export VITE_LOAN_API_BASE_URL=https://loan.example
 npm ci
-node scripts/check-config.mjs
 npm test
 npm run build
 terraform -chdir=terraform init
@@ -72,12 +95,14 @@ az containerapp ingress cors enable --resource-group '<loan-group>' --name '<loa
 
 Keep these rules in sync with backend infrastructure. Require an explicit matching origin for both APIs. The current SPA has no Auth0 client. When enabling [Auth0](https://trello.com/c/q7VdVW1M), register each environment origin under Allowed Web Origins, its exact SDK redirect URI under Allowed Callback URLs and its exact post-logout URI under Allowed Logout URLs. Test login and logout before retiring previous URLs.
 
-## Verify and roll back
+## Verify and roll back QA
 
-With the same exported public API URLs and build, run the smoke test against the Terraform website output.
+Check the published root against the build just applied. Run this in Bash so a failed HTTP request fails the pipeline.
 
 ```sh
-WEBSITE_URL="$(terraform -chdir=terraform output -raw website_url)" node scripts/smoke.mjs
+set -o pipefail
+site=$(terraform -chdir=terraform output -raw website_url)
+curl -fsS "${site%/}/" | cmp dist/index.html -
 ```
 
 Open the root, then /catalog/deep-link directly and reload. Storage returns index.html with HTTP 404 for unknown paths. Verify that scripts and styles return 200 and that devices and counts match the API responses. Use the root for probes.

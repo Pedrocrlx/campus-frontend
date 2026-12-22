@@ -30,8 +30,6 @@ Run `npm run build` to type-check and build the app. Run `npm test` to verify th
 
 ## Azure Storage hosting
 
-Follow the [manual deployment guide](docs/frontend-deployment-plan.md). Sign in with Azure CLI, fill in [terraform.tfvars.example](terraform/terraform.tfvars.example) as `terraform/terraform.tfvars`, and build with the two public API URLs above. Terraform creates a dedicated resource group and storage account in the selected region, publishes the build and keeps state locally. GitHub Actions only runs checks.
-
-For manual deployment, get `ARM_SUBSCRIPTION_ID` from `az account show --query id -o tsv` after selecting the target subscription. Use `terraform -chdir=terraform output -raw website_url` for the smoke test’s `WEBSITE_URL` after applying the plan.
+The [deployment plan](docs/frontend-deployment-plan.md) describes manual QA deployments from feature branches and automatic production releases on pushes to `main`. Until automation is implemented, follow the [manual QA instructions](docs/frontend-deployment-plan.md#current-manual-qa-deployment). GitHub Actions only runs checks.
 
 Use `npm run preview` to inspect a local build. Storage serves the SPA on unknown paths with HTTP 404, unlike Vite preview. Use the root URL for uptime checks.
