@@ -1,110 +1,70 @@
-# Campus IT frontend deployment plan
+# Azure Storage release runbook
 
-**Status — Draft for review.** Record decisions below before implementation. This document covers the SPA in `campus-frontend`. Deployment and promotion require separate authorization.
+[Migration ticket](https://trello.com/c/yo7o3TTP) · [MVP](https://app.notion.com/p/424f0fdef6b980058f24caa016df90ea)
 
-## Goal
+The frontend is a static Vite build. Catalog remains on Functions and Loan on Container Apps. Production promotion uses the same Git commit as QA, with a separate build because Vite embeds public URLs.
 
-Build one Linux AMD64 image per release, publish it to GitHub Container Registry (GHCR), test it in QA and promote the same digest to PROD. Each Azure Container App supplies its own public Catalog URL when the container starts. A URL change should require a configuration deployment only.
+## Provision once per environment
 
-## Decisions for the owner
+Use Terraform 1.6+ and Azure CLI with an authorized provisioning identity. Use a separate working directory or TF_DATA_DIR for each environment. Select the intended subscription, register Microsoft.Storage and prepare an existing resource group and a private Azure state container. Grant the provisioner access to state, resource management and role assignment rights on the target group, and blob data access for website setup. Keep these privileges separate from publishing.
 
-Tick an item to accept the proposal or replace it with the agreed alternative. Record public identifiers or references to configuration sources only.
+Create a distinct Microsoft Entra application and service principal per environment. Configure GitHub OIDC federation with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange` and subject `repo:Pedrocrlx/campus-frontend:environment:QA` or `repo:Pedrocrlx/campus-frontend:environment:PROD`. Use the enterprise application's **object ID** for Terraform. The publisher receives Storage Blob Data Contributor on the site's `$web` container only. Allow time for role propagation.
 
-| Accepted | Decision | Proposal | Input still needed |
-| --- | --- | --- | --- |
-| [x] | Container registry | GitHub Container Registry (`ghcr.io`) | Confirmed by the owner |
-| [ ] | Package access | `ghcr.io/<owner>/campus-frontend` | Confirm namespace, package visibility and, for private packages, the pull credential owner and rotation process |
-| [ ] | Pipeline platform | GitHub Actions with federated Azure identity | Confirm platform, release branch and production approvers |
-| [ ] | Environments | Separate QA and PROD Container Apps and Terraform state | Azure subscription, resource group, region and naming conventions per environment |
-| [ ] | Shared resources | Consume the existing Container Apps environment, logging and Terraform state storage | Confirm ownership, resource IDs, remote state keys and how missing prerequisites will be provisioned |
-| [ ] | API routing | Supply the public Catalog base URL at startup, including any gateway prefix | Confirm QA and PROD URLs, browser access and allowed SPA origins |
-| [ ] | Local development | Keep the current Vite variable for the dev server only | Confirm whether local production previews must also be supported |
-| [ ] | Release ownership | Terraform manages the deployed image digest and app settings. CD runs Terraform | Confirm identity permissions, approval gates and rollback owner |
+From the repository root, replace the examples with the subscription ID from Azure, existing state storage names, target group, globally unique site account and publisher object ID. Use a different state key and site account for PROD.
 
-## Starting point
-
-- The React SPA uses Vite, TypeScript, TanStack Query and npm. Preserve the existing flow through `CatalogPage → useDevices → catalog.service → requestJson`.
-- `src/features/catalog/services/catalog.service.ts` currently defaults to `import.meta.env.VITE_CATALOG_API_BASE_URL` and appends `/devices`. Preserve the existing GET contract, cancellation signal and response validation.
-- The Dockerfile uses Node 24, a build argument for the URL and an unprivileged NGINX runtime. The README still describes an earlier Dockerfile. Reconcile both during implementation.
-- NGINX listens on port 8080, exposes `/healthz`, caches hashed assets and falls back to `index.html`. The current `.dockerignore` uses an allowlist.
-- The repository has service tests and no Terraform or pipeline definitions yet. Recheck the working tree and `AGENTS.md` before editing. Preserve concurrent changes.
-
-## Configuration contract
-
-| Source | Name | Consumer |
-| --- | --- | --- |
-| Local development | `VITE_CATALOG_API_BASE_URL` | Vite dev server through the frontend configuration module |
-| Terraform input | `catalog_api_base_url` | Container App environment setting |
-| Container environment | `CATALOG_API_BASE_URL` | Startup script |
-| Public HTTP resource | `GET /config.json` | SPA bootstrap before catalog queries |
-
-Example response using a reserved example domain and an illustrative gateway prefix
-
-```json
-{
-  "catalogApiBaseUrl": "https://gateway.example.com/catalog"
-}
+```sh
+export ARM_SUBSCRIPTION_ID='<subscription-id>'
+az account set --subscription "$ARM_SUBSCRIPTION_ID"
+export TF_DATA_DIR="$PWD/terraform/.terraform/qa"
+terraform -chdir=terraform init \
+  -backend-config=resource_group_name=state-rg \
+  -backend-config=storage_account_name=examplestate \
+  -backend-config=container_name=tfstate \
+  -backend-config=key=frontend/qa.tfstate
+terraform -chdir=terraform plan -out=qa.tfplan \
+  -var=resource_group_name=campus-it-qa-rg \
+  -var=storage_account_name=examplecampusqa \
+  -var=deployment_principal_id='<publisher-object-id>'
 ```
 
-The corresponding request is `GET https://gateway.example.com/catalog/devices`. Preserve path prefixes and normalize trailing slashes. Require an absolute HTTPS URL in deployed environments. Reject missing values, credentials, query strings and fragments. Keep the public document limited to the agreed field. Never serialize the whole environment or place tokens, client secrets or registry credentials in browser configuration.
+Review the plan for the dedicated account, website and role assignment only. After approval, run `terraform -chdir=terraform apply qa.tfplan` and `terraform -chdir=terraform output`. The website is publicly readable. Keep private files out of dist/.
 
-## Implementation sequence
+## API access
 
-### 1. Load configuration before rendering the catalog
+Use the HTTPS origin from `website_url` without its trailing slash. Configure the component answering browser requests, including any API gateway. For direct Azure APIs, the following commands show initial setup with the Azure resource names from the corresponding backend deployments. Inspect existing policies first. If Loan already has a policy, update it with the complete approved origin and method lists to preserve existing clients.
 
-- [ ] Add `src/shared/config/runtime-config.ts` to resolve and validate configuration. Use the dev variable locally and fetch `/config.json` with caching disabled in production builds. Handle invalid JSON, unexpected shapes and HTTP errors.
-- [ ] Initialize configuration in `src/main.tsx` before mounting the query consumers. On failure, show an accessible configuration error and issue zero Catalog requests. Avoid a dependency cycle between configuration and HTTP helpers.
-- [ ] Move the URL lookup out of the service's Vite default. Keep the endpoint and response contract in the feature service. Keep the shared client independent of React, TanStack Query and feature code.
-- [ ] Preserve the current layout, loading state, initial error, empty results and cached cards on refresh failure. Add permanent regression tests for these states and configuration failures.
+```sh
+site=$(terraform -chdir=terraform output -raw website_url)
+origin=${site%/}
+az functionapp cors add --resource-group '<catalog-group>' --name '<catalog-app>' --allowed-origins "$origin"
+az containerapp ingress cors enable --resource-group '<loan-group>' --name '<loan-app>' \
+  --allowed-origins "$origin" --allowed-methods GET OPTIONS
+```
 
-### 2. Generate public configuration at container startup
+Keep these rules in sync with backend infrastructure. Require an explicit matching origin for both APIs. The current SPA has no Auth0 client. When enabling [Auth0](https://trello.com/c/q7VdVW1M), register each environment origin under Allowed Web Origins, its exact SDK redirect URI under Allowed Callback URLs and its exact post-logout URI under Allowed Logout URLs. Test login and logout before retiring previous URLs.
 
-- [ ] Remove the URL build argument. Include an executable startup script through the Dockerfile and the `.dockerignore` allowlist. Keep real environment files excluded.
-- [ ] Use the unprivileged image's startup mechanism to validate the required variable and generate JSON with a proper JSON encoder. Write atomically to a writable path such as `/tmp/config.json`. Exit with a clear error before serving traffic if generation fails.
-- [ ] Add an exact NGINX location for `/config.json` with JSON content type and `Cache-Control: no-store`. Missing configuration must return an error instead of the SPA fallback. Preserve port 8080, health checks and asset caching.
-- [ ] Build once without API arguments. Run that image twice with different public test URLs and verify the browser calls the correct endpoint each time. Verify startup fails with missing configuration.
+## GitHub Actions
 
-### 3. Define frontend resources in Terraform
+Before merging, create QA and PROD environments restricted to main. Require independent reviewers for PROD and prevent self-review. Without those GitHub protection rules the workflow can deploy automatically to both environments.
 
-- [ ] Add `terraform/{backend,providers,variables,main,outputs}.tf` and environment-specific public inputs under `terraform/environments/`. Use the approved remote backend and isolated state keys. Keep credentials outside version control.
-- [ ] Reference the approved shared resources and confirm the Azure deployment identity can provision the app. Configure GHCR pulls according to the approved package visibility.
-  - Public package — verify anonymous pull by digest and omit registry credentials.
-  - Private package — configure `ghcr.io` with a GitHub username and a Container Apps secret reference for a classic personal access token with `read:packages`. Verify the account has package read access. Use an approved secret store and keep the token out of Terraform inputs, state and browser configuration.
-- [ ] Configure the Container App with the immutable image reference, public runtime setting, HTTPS ingress targeting 8080 and probes against `/healthz`. Agree on sizing and scaling before applying. Output the SPA URL for smoke tests.
-- [ ] Run formatting, initialization, validation and a plan for each authorized environment. Check plans for unrelated resource changes. Resolve missing shared resources with their owner before deployment.
+Set these **environment variables** in GitHub Settings → Environments for each target.
 
-### 4. Automate build and release
-
-- [ ] On pull requests, run dependency installation, type checking, tests and a container build check. Keep publishing and deployment restricted to trusted release events.
-- [ ] On the approved release branch, build once using the Dockerfile and publish to GHCR. For GitHub Actions, grant the publishing job `contents: read` and `packages: write`, verify repository access to the package and authenticate with the job's `GITHUB_TOKEN`.
-- [ ] Record the commit SHA and registry digest. Pass the full `ghcr.io/<owner>/campus-frontend@sha256:<digest>` reference to CD. Retain the previous release digest in GHCR for rollback.
-- [ ] In QA, run Terraform plan and apply with the QA state, QA inputs and recorded digest. Serialize deployments per environment. Verify the running digest, health endpoint, configuration document and catalog in a browser.
-- [ ] For PROD, prepare a separate plan using PROD state and inputs with the QA-tested digest. Require approval before applying that plan. Repeat smoke tests and record the deployed revision and digest.
-- [ ] On failure, stop promotion. Roll back through Terraform using the last known good digest and compatible environment settings, then rerun the smoke tests.
-
-### 5. Document and hand over
-
-- [ ] Update `README.md` and `.env.example` with local setup, container commands, the public configuration contract, deployment ownership and rollback. Use placeholders only.
-- [ ] Record the verification results, image digest and pending decisions. Separate local checks from evidence gathered in Azure.
-
-## Acceptance checks
-
-| Check | Expected result |
+| Variable | Source |
 | --- | --- |
-| `npm ci`, `npm test`, `npm run build` | All pass without a production API URL in the build. Run lint if a script exists |
-| Missing or malformed configuration | Container rejects invalid startup input. SPA reports a configuration error if the document is unavailable or invalid |
-| Two runs of the same image | Each serves its own public URL with no stale cache. Both preserve the gateway prefix and append `/devices` once |
-| Browser regression suite | Mixed device categories, empty list, initial failure and refresh failure behave as expected |
-| Container smoke tests | Health endpoint returns 200, deep links load the SPA, assets remain cacheable and configuration never returns HTML |
-| Terraform checks | `terraform fmt -check -recursive`, `terraform validate` and reviewed environment plans pass with isolated state |
-| GHCR access | A fresh Container Apps replica in each environment can pull the approved digest after the publishing job has ended |
-| Release evidence | QA and PROD run identical digests, each contacts its intended API, and the previous release can be restored |
+| AZURE_CLIENT_ID | Application (client) ID for the federated publisher |
+| AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID | Directory and subscription IDs in Azure |
+| STORAGE_ACCOUNT_NAME, WEBSITE_URL | Terraform outputs storage_account_name and website_url |
+| VITE_CATALOG_API_BASE_URL, VITE_LOAN_API_BASE_URL | Public HTTPS API bases from the backend outputs or gateway, including any prefix and excluding endpoint paths, credentials, query and fragment |
 
-## Scope limits
+PR checks run npm tests, production build and Terraform validation. Pushes to main publish QA after checks. Approve PROD only after QA smoke tests and a browser check. Resolve pending approvals promptly because the workflow serializes main releases.
 
-Keep Auth0 integration, creation of an API Management gateway, backend changes and shared platform provisioning in separate tasks. Use an existing gateway prefix when available. Resolve unknown API contracts with the owner before changing request paths or response fields.
+## Verification and rollback
 
-## Registry references
+- The smoke step compares the deployed root and hashed assets with dist/, repeats a nested navigation, and requests both APIs with the site origin using the application's response parsers. Repeat locally with the matching build and public variables using `node scripts/smoke.mjs` on Node 24.
+- Open the root, then /catalog/deep-link directly and reload. Storage returns index.html with HTTP 404 for missing paths. Verify that scripts and styles return 200 and that devices and counts match the API responses. There is no native rewrite to 200. Use the root for probes.
+- Record the run URL, SHA, site URL, approval, browser results and API statuses per environment. On failure stop promotion. Revert the change through a reviewed PR and restore previous environment settings when applicable. Retain prior hashed assets for existing tabs.
+- After successful Azure validation and cutover, remove Dockerfile, NGINX configuration and .dockerignore here. Retire only the frontend Container App in campus-infrastructure via a separately reviewed plan. Preserve shared resources and the Loan app.
 
-- [GitHub Container Registry authentication and package access](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
-- [Azure Container Apps registry credentials](https://learn.microsoft.com/en-us/python/api/azure-mgmt-appcontainers/azure.mgmt.appcontainers.models.registrycredentials?view=azure-python)
+## Evidence for ticket 53
+
+Local checks passed for npm ci, tests, production build, actionlint, Terraform formatting, initialization without a backend and validation. Chromium rendered a simulated device and availability count on the root (200), direct nested navigation (404) and reload (404) with mocked APIs. No live Azure plan, publish, CORS or browser evidence yet. Provisioning, environment configuration and deployment approval remain outstanding.
