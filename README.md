@@ -32,4 +32,6 @@ Run `npm run build` to type-check and build the app. Run `npm test` to verify th
 
 [Provision and release the static website](docs/frontend-deployment-plan.md) separately for QA and PROD. The main branch builds with both public API URLs from each GitHub environment. Each deployment publishes assets before replacing `index.html`. Changes to either URL require another build.
 
+Follow the [GitHub environment variable table](docs/frontend-deployment-plan.md#github-actions) for each target. Get the publisher client ID and tenant ID from Microsoft Entra, the subscription ID from Azure Subscriptions, and the storage account name and website URL from Terraform outputs.
+
 Use `npm run preview` to inspect a local build. Storage serves the SPA on unknown paths with HTTP 404, unlike Vite preview. Use the root URL for uptime checks. Docker and NGINX remain available for rollback until the Azure cutover is verified.
