@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listDevices } from "../src/features/catalog/services/catalog.service.ts";
+import { listDevices, listModelAvailability } from "../src/features/catalog/services/catalog.service.ts";
 
 const baseUrl = "https://catalog.example/api/";
 const signal = new AbortController().signal;
@@ -59,4 +59,51 @@ test("requires a configured catalog URL before requesting devices", async (t) =>
     const request = t.mock.method(globalThis, "fetch", async () => Response.json([]));
     await assert.rejects(listDevices(signal, ""), /VITE_CATALOG_API_BASE_URL/);
     assert.equal(request.mock.callCount(), 0);
+});
+
+test("matches counts by model ID and distinguishes zero from missing data", async (t) => {
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(url, "https://loan.example/device-model/availability");
+        assert.equal(options.signal, signal);
+        return Response.json([
+            { device_model_id: "camera-1", available_count: 0 },
+            { device_model_id: laptop.id, available_count: 2 },
+        ]);
+    });
+
+    const counts = await listModelAvailability(signal, " https://loan.example/ ");
+    assert.equal(counts.get(laptop.id), 2);
+    assert.equal(counts.get("camera-1"), 0);
+    assert.equal(counts.get("missing"), undefined);
+});
+
+test("rejects malformed or ambiguous model counts", async (t) => {
+    const row = { device_model_id: laptop.id, available_count: 1 };
+    const request = t.mock.method(globalThis, "fetch");
+    for (const payload of [
+        {}, [null], [row, row], [{ ...row, device_model_id: "" }],
+        ...[-1, 0.5, "1", null].map(available_count => [{ ...row, available_count }]),
+    ]) {
+        request.mock.mockImplementationOnce(async () => Response.json(payload));
+        await assert.rejects(listModelAvailability(signal, baseUrl), /Invalid model availability/);
+    }
+});
+
+test("keeps the catalog usable when the loan URL is missing or the API fails", async (t) => {
+    const request = t.mock.method(globalThis, "fetch", async (url) =>
+        url.endsWith("/devices") ? Response.json([laptop]) : new Response(null, { status: 503 })
+    );
+    await assert.rejects(listModelAvailability(signal, " "), /VITE_LOAN_API_BASE_URL/);
+    assert.equal(request.mock.callCount(), 0);
+    await assert.rejects(listModelAvailability(signal, baseUrl), /HTTP error: 503/);
+    assert.deepEqual(await listDevices(signal, baseUrl), [laptop]);
+});
+
+test("supports a same-origin gateway at the root path", async (t) => {
+    const request = t.mock.method(globalThis, "fetch", async () => Response.json([]));
+    await listDevices(signal, "/");
+    await listModelAvailability(signal, "/");
+    assert.deepEqual(request.mock.calls.map(call => call.arguments[0]), [
+        "/devices", "/device-model/availability",
+    ]);
 });

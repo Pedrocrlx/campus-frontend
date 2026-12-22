@@ -19,6 +19,8 @@ Use Node.js 22.12 or later.
 
 Copy `.env.example` to `.env.local` and set `VITE_CATALOG_API_BASE_URL` to the public Catalog service URL from deployment outputs or the API Management gateway prefix. Omit the final `/devices` path. Vite embeds this value at build time. Keep credentials and tokens out of Vite variables. Restart the dev server after configuration changes.
 
+Set `VITE_LOAN_API_BASE_URL` to the public Loan Service URL from Azure Container Apps or its API Management prefix. Omit the endpoint path. The catalog independently requests `GET /device-model/availability` and matches `device_model_id` to each catalog `id`. The per-unit endpoint `GET /device-unit/availability` is unnecessary for model totals. Missing configuration or a failed initial request leaves the catalog visible with unknown availability. A failed refresh keeps previous counts with a warning.
+
 ```sh
 npm ci
 npm run dev
@@ -30,10 +32,10 @@ Run `npm run build` to type-check and build the app. Run `npm test` to verify th
 
 The multi-stage Docker build uses Node.js 24 to compile the frontend and serves the static output with unprivileged NGINX on port 8080.
 
-The current Dockerfile does not supply `VITE_CATALOG_API_BASE_URL` to the build stage. The commands below verify the static server only. Catalog requests require a bundle built with that variable set during `npm run build`. Setting it on the running NGINX container has no effect.
+Supply both public API base URLs when building the image. Replace the example hosts with the deployed URLs. Changing NGINX environment variables requires rebuilding the bundle to affect the frontend.
 
 ```sh
-docker build --platform linux/amd64 -t campus-frontend:local .
+docker build --platform linux/amd64 --build-arg VITE_CATALOG_API_BASE_URL=https://catalog.example --build-arg VITE_LOAN_API_BASE_URL=https://loan.example -t campus-frontend:local .
 docker run --rm -p 127.0.0.1:8080:8080 campus-frontend:local
 ```
 

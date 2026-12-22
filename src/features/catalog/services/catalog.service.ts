@@ -37,13 +37,48 @@ function parseDevices(value: unknown): Device[] {
     return value.map(parseDevice);
 }
 
+function apiBaseUrl(value: string | undefined, variable: string): string {
+    const url = value?.trim();
+    if (!url) {
+        throw new Error("Missing " + variable);
+    }
+    return url.replace(/\/+$/, "");
+}
+
 export async function listDevices(
     signal: AbortSignal,
     baseUrl: string | undefined = import.meta.env.VITE_CATALOG_API_BASE_URL,
 ): Promise<Device[]> {
-    if (!baseUrl?.trim()) {
-        throw new Error("Missing VITE_CATALOG_API_BASE_URL");
-    }
-    const url = baseUrl.trim().replace(/\/+$/, "") + "/devices";
+    const url = apiBaseUrl(baseUrl, "VITE_CATALOG_API_BASE_URL") + "/devices";
     return requestJson(url, parseDevices, { signal });
+}
+
+export async function listModelAvailability(
+    signal: AbortSignal,
+    baseUrl: string | undefined = import.meta.env.VITE_LOAN_API_BASE_URL,
+): Promise<ReadonlyMap<string, number>> {
+    const url = apiBaseUrl(baseUrl, "VITE_LOAN_API_BASE_URL") + "/device-model/availability";
+    return requestJson(url, parseModelAvailability, { signal });
+}
+
+function parseModelAvailability(value: unknown): ReadonlyMap<string, number> {
+    if (!Array.isArray(value)) {
+        throw new Error("Invalid model availability response");
+    }
+    const counts = new Map<string, number>();
+    for (const row of value) {
+        if (
+            !isRecord(row) ||
+            typeof row.device_model_id !== "string" ||
+            !row.device_model_id.trim() ||
+            counts.has(row.device_model_id) ||
+            typeof row.available_count !== "number" ||
+            !Number.isSafeInteger(row.available_count) ||
+            row.available_count < 0
+        ) {
+            throw new Error("Invalid model availability response");
+        }
+        counts.set(row.device_model_id, row.available_count);
+    }
+    return counts;
 }

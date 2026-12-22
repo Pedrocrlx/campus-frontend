@@ -8,6 +8,7 @@ COPY index.html tsconfig*.json vite.config.ts ./
 COPY src/ ./src/
 
 ARG VITE_CATALOG_API_BASE_URL
+ARG VITE_LOAN_API_BASE_URL
 
 RUN npm run build
 

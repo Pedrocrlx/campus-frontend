@@ -16,7 +16,13 @@ function getDeviceDetails(specifications: Device["specifications"]): string {
     return details.join(" · ");
 }
 
-export function DeviceCard({ device }: { device: Device }) {
+type DeviceCardProps = {
+    device: Device;
+    availableCount: number | undefined;
+    loadingAvailability: boolean;
+};
+
+export function DeviceCard({ device, availableCount, loadingAvailability }: DeviceCardProps) {
     const details = getDeviceDetails(device.specifications);
 
     return (
@@ -28,6 +34,13 @@ export function DeviceCard({ device }: { device: Device }) {
                 <CardTitle>{device.name}</CardTitle>
                 {details && (
                     <CardDescription>{details}</CardDescription>
+                )}
+                {!loadingAvailability && (
+                    <p className="text-sm font-medium">
+                        {availableCount === undefined
+                            ? "Availability unknown"
+                            : `Available: ${availableCount}`}
+                    </p>
                 )}
             </CardHeader>
         </Card>
