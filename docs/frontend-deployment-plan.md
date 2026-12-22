@@ -6,7 +6,9 @@ Run commands from the repository root with Node 24, Terraform 1.7+ and Azure CLI
 
 ## Prepare Azure and local state
 
-Terraform creates a dedicated resource group and storage account in the same region. Ensure Microsoft.Storage is registered in the subscription. Your Azure CLI identity needs permission to create resource groups in the subscription, manage the storage account and upload blobs using Microsoft Entra ID. Shared keys are disabled.
+Terraform creates a dedicated resource group and storage account in the same region. Ensure Microsoft.Storage is registered in the subscription. Your Azure CLI identity needs permission to create resource groups, manage the storage account and assign roles (`Microsoft.Authorization/roleAssignments/write`). Shared keys are disabled.
+
+Terraform grants the current Azure identity **Storage Blob Data Contributor** on the site's `$web` container before uploading assets. Use the same identity for subsequent deployments. Switching identities can replace the managed assignment.
 
 ```sh
 az login
@@ -36,12 +38,25 @@ terraform -chdir=terraform test
 terraform -chdir=terraform plan -out=site.tfplan
 ```
 
-Review the plan for the new resource group, dedicated storage account, static website, assets and index. Keep the build unchanged between plan and apply. Rebuild and replan whenever code or API URLs change.
+Review the plan for the new resource group, dedicated storage account, static website, container role assignment, assets and index. Keep the build unchanged between plan and apply. Rebuild and replan whenever code or API URLs change.
 
 ```sh
 terraform -chdir=terraform apply site.tfplan
 terraform -chdir=terraform output -raw website_url
 ```
+
+### Recover from HTTP 403 while checking existing blobs
+
+The Azure Owner role covers resource management. Terraform also needs [blob data access through Microsoft Entra ID](https://learn.microsoft.com/en-us/azure/storage/blobs/authorize-access-azure-active-directory). Keep the local state after a partial deployment. If the role assignment is missing, create and review a fresh plan and apply it. Azure may take [up to ten minutes](https://learn.microsoft.com/en-us/azure/storage/blobs/assign-azure-role-data-access) to enforce the new permission after Terraform creates it.
+
+Check access with the same Azure CLI identity, replacing the account name with your Terraform input.
+
+```sh
+az storage blob exists --auth-mode login --account-name '<storage-account-name>' \
+  --container-name '$web' --name index.html --query exists
+```
+
+Either boolean means the existence check succeeded. A missing file returns `false` before publication. Review a fresh `terraform -chdir=terraform plan -out=site.tfplan` and run `terraform -chdir=terraform apply site.tfplan` to resume.
 
 ## API access
 

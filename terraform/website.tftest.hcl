@@ -1,4 +1,8 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  mock_data "azurerm_client_config" {
+    defaults = { object_id = "11111111-1111-1111-1111-111111111111" }
+  }
+}
 
 variables {
   resource_group_name  = "campus-it-frontend-qa-rg"
@@ -8,6 +12,14 @@ variables {
 
 run "manual_deployment" {
   command = plan
+
+  assert {
+    condition = (
+      azurerm_role_assignment.publisher.principal_id == data.azurerm_client_config.current.object_id &&
+      azurerm_role_assignment.publisher.role_definition_name == "Storage Blob Data Contributor"
+    )
+    error_message = "The deployment identity needs blob data access to publish the frontend."
+  }
 
   assert {
     condition = (

@@ -1,3 +1,5 @@
+data "azurerm_client_config" "current" {}
+
 resource "azurerm_resource_group" "frontend" {
   name     = var.resource_group_name
   location = var.location
@@ -32,8 +34,16 @@ locals {
   }
 }
 
+resource "azurerm_role_assignment" "publisher" {
+  scope                = local.web_container_id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
 resource "azurerm_storage_blob" "asset" {
   for_each = fileset(local.dist, "assets/**")
+
+  depends_on = [azurerm_role_assignment.publisher]
 
   name                 = each.value
   storage_container_id = local.web_container_id
