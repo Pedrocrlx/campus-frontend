@@ -34,4 +34,4 @@ Follow the [manual deployment guide](docs/frontend-deployment-plan.md). Sign in 
 
 For manual deployment, get `ARM_SUBSCRIPTION_ID` from `az account show --query id -o tsv` after selecting the target subscription. Use `terraform -chdir=terraform output -raw website_url` for the smoke test’s `WEBSITE_URL` after applying the plan.
 
-Use `npm run preview` to inspect a local build. Storage serves the SPA on unknown paths with HTTP 404, unlike Vite preview. Use the root URL for uptime checks. Docker and NGINX remain available for rollback until the Azure cutover is verified.
+Use `npm run preview` to inspect a local build. Storage serves the SPA on unknown paths with HTTP 404, unlike Vite preview. Use the root URL for uptime checks.

@@ -82,8 +82,8 @@ WEBSITE_URL="$(terraform -chdir=terraform output -raw website_url)" node scripts
 
 Open the root, then /catalog/deep-link directly and reload. Storage returns index.html with HTTP 404 for unknown paths. Verify that scripts and styles return 200 and that devices and counts match the API responses. Use the root for probes.
 
-Record the commit, site URL and browser results. Terraform can remove stale assets when publishing a new build. To roll back, rebuild the previous revision with its public URLs, review a fresh plan using the same state and apply it. Retain the old frontend hosting until the Azure site has been verified.
+Record the commit, site URL and browser results. Terraform can remove stale assets when publishing a new build. To roll back, rebuild the previous revision with its public URLs, review a fresh plan using the same state and apply it.
 
 ## Evidence for ticket 53
 
-Local Chromium checks rendered a device and availability count on the root (200), direct nested navigation (404) and reload (404) with simulated responses. Live deployment, CORS and browser verification remain pending.
+Local Chromium checks rendered a device and availability count on the root (200), direct nested navigation (404) and reload (404) with simulated responses. On 2026-12-22, the QA Storage endpoint served the deployed index, JavaScript and CSS with HTTP 200. The nested path returned the same index with HTTP 404. All responses matched the local build byte for byte. Live browser and API CORS checks remain pending.
